@@ -1,0 +1,162 @@
+// hkdf_vectors_tests.nv — RFC 5869 Appendix A, written against the
+// signatures.
+//
+// THESE ARE THE ORACLE.  A key derivation function is right or it is
+// silently wrong: two implementations that disagree produce keys that
+// do not match, and nothing about the shape of the output says which
+// one is at fault.  So the vectors the RFC publishes go in with the
+// interface rather than after it, and the implementation lane is
+// finished when they are green — not when the code looks like the
+// pseudocode.
+//
+// They COMPILE today and they FAIL at run, with `not implemented:
+// hkdf-nv.hkdf.<fn>` from the `todo()` that is each body.  That is the
+// expected state of an interface release: the compiler has checked
+// every signature, every type and every effect row, and nothing else
+// has been checked because there is nothing else yet.
+//
+// PROVENANCE.  Every expected value below was recomputed from
+// `hashlib` and `hmac` before it was written down — so it is evidence
+// about this implementation rather than about whoever transcribed the
+// RFC.  Appendix A's own numbering is kept in the case labels, so a
+// reader can find each one in the document.
+//
+// Run with `--isolate` for one verdict per `@test`.
+
+use std.test
+use std.bytes
+use hkdf
+
+// A hex literal as bytes.  Every vector below is written as the RFC
+// writes it, and this is the one place the spelling is turned into a
+// buffer.
+fn hx(s: Str) -> Bytes
+    bytes.from_hex(s) ?? bytes.zeros(0)
+
+@test
+fn test_rfc5869_a1_basic_sha256() [io]
+    let ikm = hx("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b")
+    let salt = hx("000102030405060708090a0b0c")
+    let info = hx("f0f1f2f3f4f5f6f7f8f9")
+
+    test.case("A.1 extract concentrates the input keying material")
+    match hkdf.extract(HkdfSha256, salt, ikm, bytes.zeros(32))
+        Err(_)  => test.fail("A.1's inputs are the shape extract accepts")
+        Ok(prk) =>
+            test.assert_eq_str(bytes.to_hex(prk),
+                "077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5")
+
+            test.case("A.1 expand stretches it to 42 bytes over two blocks")
+            match hkdf.expand(HkdfSha256, prk, info, bytes.zeros(42))
+                Err(_)  => test.fail("42 bytes is well inside 255 blocks of SHA-256")
+                Ok(okm) =>
+                    test.assert_eq_str(bytes.to_hex(okm),
+                        "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865")
+
+    test.case("A.1 the one-shot agrees with the two halves")
+    match hkdf.derive(HkdfSha256, salt, ikm, info, bytes.zeros(42))
+        Err(_)  => test.fail("derive accepts what extract and expand accept")
+        Ok(okm) =>
+            test.assert_eq_str(bytes.to_hex(okm),
+                "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865")
+
+@test
+fn test_rfc5869_a2_long_inputs_and_output() [io]
+    // 80 bytes each of input keying material, salt and info, and 82
+    // bytes of output — three expansion blocks, so this is the case
+    // that catches a chain that forgets to feed T(i-1) forward.
+    let ikm = hx("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f")
+    let salt = hx("606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf")
+    let info = hx("b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff")
+
+    test.case("A.2 a long salt and a long input still give one hash length")
+    match hkdf.extract(HkdfSha256, salt, ikm, bytes.zeros(32))
+        Err(_)  => test.fail("A.2's inputs are the shape extract accepts")
+        Ok(prk) =>
+            test.assert_eq_str(bytes.to_hex(prk),
+                "06a6b88c5853361a06104c9ceb35b45cef760014904671014a193f40c15fc244")
+
+            test.case("A.2 eighty-two bytes is three chained blocks")
+            match hkdf.expand(HkdfSha256, prk, info, bytes.zeros(82))
+                Err(_)  => test.fail("82 bytes is well inside 255 blocks of SHA-256")
+                Ok(okm) =>
+                    test.assert_eq_str(bytes.to_hex(okm),
+                        "b11e398dc80327a1c8e7f78c596a49344f012eda2d4efad8a050cc4c19afa97c59045a99cac7827271cb41c65e590e09da3275600c2f09b8367793a9aca3db71cc30c58179ec3e87c14c01d5c1f3434f1d87")
+
+@test
+fn test_rfc5869_a3_empty_salt_and_info_sha256() [io]
+    // The case that pins the two defaults at once: an empty salt is
+    // HashLen zero bytes, and an empty info separates nothing.
+    let ikm = hx("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b")
+
+    test.case("A.3 an empty salt is HashLen zero bytes, not an error")
+    match hkdf.extract(HkdfSha256, bytes.zeros(0), ikm, bytes.zeros(32))
+        Err(_)  => test.fail("a zero-length salt is the RFC's default, not a refusal")
+        Ok(prk) =>
+            test.assert_eq_str(bytes.to_hex(prk),
+                "19ef24a32c717b167f33a91d6f648bdf96596776afdb6377ac434c1c293ccb04")
+
+            test.case("A.3 an empty info expands the same way a non-empty one does")
+            match hkdf.expand(HkdfSha256, prk, bytes.zeros(0), bytes.zeros(42))
+                Err(_)  => test.fail("an empty info is legal")
+                Ok(okm) =>
+                    test.assert_eq_str(bytes.to_hex(okm),
+                        "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8")
+
+@test
+fn test_rfc5869_a4_basic_sha1() [io]
+    // SHA-1 has a 20-byte block, so the same 42 bytes of output take
+    // three chained blocks here where SHA-256 took two — which is what
+    // makes this more than a repeat of A.1.
+    let ikm = hx("0b0b0b0b0b0b0b0b0b0b0b")
+    let salt = hx("000102030405060708090a0b0c")
+    let info = hx("f0f1f2f3f4f5f6f7f8f9")
+
+    test.case("A.4 SHA-1's pseudorandom key is twenty bytes")
+    match hkdf.extract(HkdfSha1, salt, ikm, bytes.zeros(20))
+        Err(_)  => test.fail("A.4's inputs are the shape extract accepts")
+        Ok(prk) =>
+            test.assert_eq_str(bytes.to_hex(prk), "9b6c18c432a7bf8f0e71c8eb88f4b30baa2ba243")
+
+            test.case("A.4 forty-two bytes over a twenty-byte block is three rounds")
+            match hkdf.expand(HkdfSha1, prk, info, bytes.zeros(42))
+                Err(_)  => test.fail("42 bytes is well inside 255 blocks of SHA-1")
+                Ok(okm) =>
+                    test.assert_eq_str(bytes.to_hex(okm),
+                        "085a01ea1b10f36933068b56efa5ad81a4f14b822f5b091568a9cdd4f155fda2c22e422478d305f3f896")
+
+@test
+fn test_rfc5869_a7_salt_not_provided_sha1() [io]
+    // The vector that settles this package's one interface question
+    // about salt: A.7 has NO salt at all, and its answer is the answer
+    // an empty `Bytes` gets here.  If the two ever disagree, the
+    // interface has grown a spelling the RFC does not have.
+    let ikm = hx("0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c")
+
+    test.case("A.7 no salt and an empty salt are the same salt")
+    match hkdf.extract(HkdfSha1, bytes.zeros(0), ikm, bytes.zeros(20))
+        Err(_)  => test.fail("an absent salt is spelled as an empty one here")
+        Ok(prk) =>
+            test.assert_eq_str(bytes.to_hex(prk), "2adccada18779e7c2077ad2eb19d3f3e731385dd")
+
+            test.case("A.7 and the expansion follows")
+            match hkdf.expand(HkdfSha1, prk, bytes.zeros(0), bytes.zeros(42))
+                Err(_)  => test.fail("an empty info is legal")
+                Ok(okm) =>
+                    test.assert_eq_str(bytes.to_hex(okm),
+                        "2c91117204d745f3500d636a62f64f0ab3bae548aa53d423b0d1f27ebba6f5e5673a081d70cce7acfc48")
+
+@test
+fn test_a_hash_length_is_the_hash_s_own() [io]
+    // The one part of the interface that is real today: a caller
+    // sizing a buffer can rely on these before any body lands.
+    test.case("the three hashes report the digest lengths that define them")
+    test.assert_eq(hkdf.hash_len(HkdfSha256), 32)
+    test.assert_eq(hkdf.hash_len(HkdfSha512), 64)
+    test.assert_eq(hkdf.hash_len(HkdfSha1), 20)
+
+    test.case("and the ceiling is 255 blocks of that length")
+    test.assert_eq(hkdf.max_output_len(HkdfSha256), 255 * 32)
+    test.assert_eq(hkdf.max_output_len(HkdfSha512), 255 * 64)
+    test.assert_eq(hkdf.max_output_len(HkdfSha1), 255 * 20)
+    test.assert_eq(hkdf.HKDF_MAX_BLOCKS, 255)

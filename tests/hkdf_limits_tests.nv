@@ -1,0 +1,101 @@
+// hkdf_limits_tests.nv — the four refusals, one test each.
+//
+// The vectors next door say what HKDF computes.  These say what it
+// declines to compute, which is the half an implementation is most
+// likely to get wrong quietly: a truncated output and a short
+// pseudorandom key both look like key material.
+//
+// RED ON PURPOSE: every body is a `todo()`.  Run with `--isolate` for
+// one verdict per `@test`.
+
+use std.test
+use std.bytes
+use hkdf
+
+@test
+fn test_asking_past_the_ceiling_is_refused_with_both_numbers() [io]
+    // 255 blocks of 32 bytes is 8160, so 8161 is the first length
+    // SHA-256 cannot produce.  A caller whose length came out of a
+    // protocol field learns the limit rather than receiving a buffer
+    // whose tail was never written.
+    test.case("one byte past 255 blocks is HkdfOutputTooLong")
+    match hkdf.expand(HkdfSha256, bytes.zeros(32), bytes.zeros(0), bytes.zeros(8161))
+        Ok(_)  => test.fail("8161 bytes is past what a one-byte counter can name")
+        Err(e) =>
+            match e
+                HkdfOutputTooLong(want, most) =>
+                    test.assert_eq(want, 8161)
+                    test.assert_eq(most, 8160)
+                _                             => test.fail("a length problem is HkdfOutputTooLong, not another variant")
+
+    test.case("exactly 255 blocks is still inside the limit")
+    match hkdf.expand(HkdfSha256, bytes.zeros(32), bytes.zeros(0), bytes.zeros(8160))
+        Err(_)  => test.fail("8160 is the last length the counter can name")
+        Ok(okm) => test.assert_eq(bytes.len(okm), 8160)
+
+@test
+fn test_a_pseudorandom_key_buffer_has_exactly_one_legal_size() [io]
+    let ikm = bytes.from_hex("0b0b0b0b0b0b0b0b0b0b0b") ?? bytes.zeros(11)
+
+    test.case("a short buffer for the pseudorandom key is refused, not filled")
+    match hkdf.extract(HkdfSha256, bytes.zeros(0), ikm, bytes.zeros(16))
+        Ok(_)  => test.fail("half a pseudorandom key is not a smaller pseudorandom key")
+        Err(e) =>
+            match e
+                HkdfPrkBufferWrong(got, want) =>
+                    test.assert_eq(got, 16)
+                    test.assert_eq(want, 32)
+                _                             => test.fail("the refusal names the buffer, not the output length")
+
+    test.case("and so is a long one — the size is exact in both directions")
+    match hkdf.extract(HkdfSha256, bytes.zeros(0), ikm, bytes.zeros(64))
+        Ok(_)  => test.fail("a 64-byte buffer is not a SHA-256 pseudorandom key")
+        Err(e) =>
+            match e
+                HkdfPrkBufferWrong(got, want) =>
+                    test.assert_eq(got, 64)
+                    test.assert_eq(want, 32)
+                _                             => test.fail("the refusal names the buffer, not the output length")
+
+@test
+fn test_expand_refuses_a_key_shorter_than_one_hash_length() [io]
+    // RFC 5869 §2.3 requires the pseudorandom key to be at least
+    // HashLen bytes.  A caller that sliced 16 bytes off a shared
+    // secret and called this "the key" is exactly who this catches.
+    test.case("sixteen bytes is not a SHA-256 pseudorandom key")
+    match hkdf.expand(HkdfSha256, bytes.zeros(16), bytes.zeros(0), bytes.zeros(42))
+        Ok(_)  => test.fail("expand requires at least one hash length of key")
+        Err(e) =>
+            match e
+                HkdfPrkTooShort(got, want) =>
+                    test.assert_eq(got, 16)
+                    test.assert_eq(want, 32)
+                _                          => test.fail("the refusal names the key, not the output")
+
+    test.case("a longer key is accepted — the rule is a floor, not an equality")
+    match hkdf.expand(HkdfSha256, bytes.zeros(64), bytes.zeros(0), bytes.zeros(42))
+        Err(_)  => test.fail("a key longer than one hash length is legal")
+        Ok(okm) => test.assert_eq(bytes.len(okm), 42)
+
+@test
+fn test_deriving_nothing_is_refused_rather_than_answered() [io]
+    // A zero-length output buffer is very likely a length that came
+    // out of a field nobody checked.  Answering with an empty buffer
+    // would turn a derivation into a no-op with no diagnostic, so it
+    // is a named refusal instead.
+    test.case("expand refuses a zero-length output buffer")
+    match hkdf.expand(HkdfSha256, bytes.zeros(32), bytes.zeros(0), bytes.zeros(0))
+        Ok(_)  => test.fail("zero bytes of key material is not a key")
+        Err(e) =>
+            match e
+                HkdfNoOutputWanted => test.assert(true)
+                _                  => test.fail("the refusal names the empty request")
+
+    test.case("and derive makes the same refusal on the way through")
+    let ikm = bytes.from_hex("0b0b0b0b0b0b0b0b0b0b0b") ?? bytes.zeros(11)
+    match hkdf.derive(HkdfSha256, bytes.zeros(0), ikm, bytes.zeros(0), bytes.zeros(0))
+        Ok(_)  => test.fail("zero bytes of key material is not a key")
+        Err(e) =>
+            match e
+                HkdfNoOutputWanted => test.assert(true)
+                _                  => test.fail("the refusal names the empty request")

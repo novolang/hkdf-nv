@@ -1,0 +1,287 @@
+// hkdf.nv — RFC 5869's extract-and-expand key derivation function,
+// and the whole of this package.
+//
+// Every body is a `todo()`.  The signatures and the effect rows are
+// the design and the compiler checks them as claims; see the README
+// for the stamp and for what is deliberately absent.
+//
+// WHAT HKDF IS FOR.  A protocol arrives at one shared secret — a
+// Diffie-Hellman output, a pre-shared key, a password already run
+// through a slow hash — and needs several keys out of it: an
+// encryption key, a MAC key, an IV, a session identifier.  Slicing the
+// secret into pieces is wrong twice over: the pieces are shorter than
+// the secret, and a secret from a key exchange is not uniformly
+// distributed to begin with.  HKDF is the two answers, kept apart:
+//
+//   EXTRACT  concentrates whatever entropy the input keying material
+//            has into one uniformly distributed pseudorandom key of
+//            exactly one hash length (RFC 5869 §2.2).
+//   EXPAND   stretches that key into as many bytes as asked for,
+//            separated by an `info` string so that two uses of the
+//            same secret produce unrelated keys (§2.3).
+//
+// Keeping them apart is the point of the interface: a caller whose
+// input is ALREADY a uniformly random key of full length — a second
+// derivation from an earlier HKDF output, a key straight from a CSPRNG
+// — skips extract and calls `expand` directly, which is exactly what
+// §3.3 says to do and what a one-shot-only API would have hidden.
+//
+// THE CEILING IS A REFUSAL.  Expand's output is a chain of at most 255
+// HMAC blocks, because the counter appended to each round is a single
+// byte (§2.3).  So the longest output this function can produce is
+// 255 × HashLen, and asking for more is `HkdfOutputTooLong` rather
+// than a short buffer: a caller who asked for 16 KiB of key material
+// and silently received 8 KiB would derive the last keys from zeros.
+//
+// BYTES, NOT A BYTE LIST.  The buffers here are `Bytes` because
+// crypto-nv's HMAC takes and returns `Bytes`, and a package that
+// converted at every call would spend an allocation per HMAC to
+// disagree with its only dependency about what a byte string is.  The
+// cost is named in the README: `Bytes` is not on the embedded surface,
+// so this package makes no device claim while its dependency's HMAC
+// lives on the host side of crypto-nv's own split.
+
+// `hashing` — crypto-nv's HMAC — is this package's whole dependency and
+// is named in the manifest, but no line here calls it yet: every body
+// is a `todo()`, and an import nothing uses is a warning.  The `use`
+// arrives with the first body.
+use std.bytes
+
+// The most HMAC blocks `expand` can chain, and the reason the output
+// has a ceiling at all.
+//
+// RFC 5869 §2.3 appends a one-byte counter to each round's input, and
+// the counter starts at 1, so the last block it can name is 255.
+//
+// ```novo
+// use hkdf
+//
+// fn main() [io]
+//     println("${hkdf.HKDF_MAX_BLOCKS}")   // 255
+// ```
+pub const HKDF_MAX_BLOCKS = 255
+
+// Which hash HMAC is taken over, and with it the length of the
+// pseudorandom key and the size of one expansion block.
+//
+// HKDF IS PARAMETERISED OVER A HASH AND THIS IS HOW A CALLER CHOOSES.
+// Three shapes were available:
+//
+//   one function per hash   `extract_sha256`, `expand_sha256`,
+//                           `derive_sha256`, and the same three again
+//                           for every hash — nine functions to say one
+//                           thing, and a caller whose hash comes from a
+//                           protocol field at run time cannot use any
+//                           of them without a `match` that rebuilds
+//                           this enum by hand.
+//   a bound trait           SPEC §3.6's bound grammar is
+//                           `TYPE_IDENT [ '[' ident ']' ]` — the
+//                           bracket carries an EFFECT argument, never a
+//                           type — so a trait generic over the digest
+//                           cannot be spelled, and an unparameterised
+//                           one would have to return an owned digest
+//                           from every impl and give up crypto-nv's
+//                           caller-supplied output buffer.
+//   a named enum            this.  Three functions, and the hash is a
+//                           value: it can be read out of a JOSE `alg`
+//                           header, a TLS cipher suite or a protocol
+//                           version and passed on without a branch.
+//
+// MD5 IS NOT HERE.  crypto-nv publishes `hmac_md5`, and HMAC-MD5 has
+// no known break; the refusal is that a key derivation function is a
+// thing chosen once and lived with for years, and there is no protocol
+// being written today that should be handed an MD5 option by a package
+// whose job is to make the safe path the short one.  A caller who has
+// to interoperate with one has crypto-nv's HMAC directly.
+//
+// ```novo
+// use hkdf
+//
+// fn main() [io]
+//     println("${hkdf.hash_len(HkdfSha256)}")   // 32
+// ```
+pub enum HkdfHash
+    // HMAC-SHA-256: a 32-byte pseudorandom key, and up to 8160 bytes
+    // of output.  The one to pick when nothing else decides.
+    HkdfSha256
+    // HMAC-SHA-512: a 64-byte pseudorandom key, and up to 16320 bytes
+    // of output.  Faster than SHA-256 on a 64-bit host, and the
+    // natural choice when the secret being extracted is itself long.
+    HkdfSha512
+    // HMAC-SHA-1: a 20-byte pseudorandom key, and up to 5100 bytes of
+    // output.  Here because RFC 5869's own test vectors use it and
+    // because deployed protocols — IKEv2, some EAP methods — specify
+    // it; SHA-1's collision breaks do not carry over to HMAC, but
+    // nothing new should choose this.
+    HkdfSha1
+
+// Why a derivation could not be performed.
+//
+// Every variant is a refusal of the ARGUMENTS, never a report that the
+// arithmetic went wrong: HKDF cannot fail once its inputs are the
+// right shape.  A caller that gets one of these has asked for
+// something the construction does not define.
+pub enum HkdfError
+    // More output was asked for than 255 × HashLen, which is every
+    // byte the one-byte block counter of RFC 5869 §2.3 can name.
+    // `want` is the length of the buffer handed in, `most` what the
+    // chosen hash allows.
+    HkdfOutputTooLong(want: Int, most: Int)
+    // `extract` was handed an output buffer that is not exactly one
+    // hash length.  The pseudorandom key has one legal size and a
+    // shorter buffer would be a truncated key rather than a smaller
+    // one.
+    HkdfPrkBufferWrong(got: Int, want: Int)
+    // `expand` was handed a pseudorandom key shorter than one hash
+    // length.  RFC 5869 §2.3 requires at least that much, and a
+    // shorter key is the caller having sliced something rather than
+    // extracted it.
+    HkdfPrkTooShort(got: Int, want: Int)
+    // A zero-length output buffer reached `expand` or `derive`.  Zero
+    // bytes of key material is not a key, and answering with an empty
+    // buffer would let a length computed from a protocol field turn a
+    // derivation into a no-op without anyone noticing.
+    HkdfNoOutputWanted
+
+// What went wrong, in words, for a caller that logs rather than
+// branches.
+//
+// `Result<_, HkdfError>` requires it: SPEC §3.4 admits a `Result`
+// error type only if it implements `Error`, so this impl is what lets
+// the three functions below name their own refusals instead of
+// returning `Result<_, Str>`.
+impl Error for HkdfError
+    fn message(self) -> Str
+        todo("hkdf-nv.hkdf.HkdfError.message")
+
+// The length in bytes of `h`'s digest, which is the length of a
+// pseudorandom key and the size of one expansion block.
+//
+// 32 for SHA-256, 64 for SHA-512, 20 for SHA-1.  A caller sizes the
+// buffer it hands `extract` with this.
+//
+// ```novo
+// use hkdf
+//
+// fn main() [io]
+//     println("${hkdf.hash_len(HkdfSha512)}")   // 64
+// ```
+pub fn hash_len(h: HkdfHash) -> Int []
+    todo("hkdf-nv.hkdf.hash_len")
+
+// The most output keying material `expand` can produce under `h`:
+// `HKDF_MAX_BLOCKS * hash_len(h)`.
+//
+// 8160 bytes for SHA-256, 16320 for SHA-512, 5100 for SHA-1.  A caller
+// that derives a length from a protocol field checks it against this
+// before allocating; one that does not is refused with
+// `HkdfOutputTooLong` and told both numbers.
+//
+// ```novo
+// use hkdf
+//
+// fn main() [io]
+//     println("${hkdf.max_output_len(HkdfSha256)}")   // 8160
+// ```
+pub fn max_output_len(h: HkdfHash) -> Int []
+    todo("hkdf-nv.hkdf.max_output_len")
+
+// Extract: concentrate the entropy of `ikm` into a pseudorandom key,
+// written into `out` and handed back (RFC 5869 §2.2).
+//
+// The construction is one HMAC and nothing more —
+// `PRK = HMAC-Hash(salt, IKM)` — with the SALT as the key and the
+// input keying material as the message, which is the way round that
+// surprises everyone once.
+//
+// `out` must be exactly `hash_len(h)` bytes; anything else is
+// `HkdfPrkBufferWrong`.  The buffer is the caller's, so deriving a
+// thousand keys needs one 32-byte buffer rather than a thousand.
+//
+// AN EMPTY `salt` IS A LEGAL SALT and means the default: RFC 5869 §2.2
+// says a salt that is not provided is `HashLen` zero bytes, and a
+// zero-length `Bytes` here IS that case.  There is no separate
+// "absent" spelling because the RFC gives the two the same meaning,
+// and test case 7 of its Appendix A is the vector that pins it.
+//
+// The salt is not secret.  It is a public, preferably random, value
+// that stops two protocols with the same input keying material from
+// arriving at the same pseudorandom key; a constant salt is weaker
+// than a random one and stronger than none.
+//
+// ```novo
+// use std.bytes
+// use hkdf
+//
+// fn main() [io]
+//     let ikm = bytes.from_hex("0b0b0b0b0b0b0b0b0b0b0b") ?? bytes.zeros(11)
+//     let salt = bytes.from_hex("000102030405060708090a0b0c") ?? bytes.zeros(13)
+//     match hkdf.extract(HkdfSha256, salt, ikm, bytes.zeros(32))
+//         Ok(prk) => println("${bytes.len(prk)}")
+//         Err(_)  => println("refused")
+// ```
+pub fn extract(h: HkdfHash, salt: Bytes, ikm: Bytes, out: Bytes) -> Result<Bytes, HkdfError> []
+    todo("hkdf-nv.hkdf.extract")
+
+// Expand: stretch `prk` into `bytes.len(out)` bytes of output keying
+// material, written into `out` and handed back (RFC 5869 §2.3).
+//
+// The chain is `T(0)` empty and `T(i) = HMAC-Hash(PRK, T(i-1) ‖ info ‖ i)`
+// for `i` in 1..=N, and the output is the first `L` bytes of
+// `T(1) ‖ T(2) ‖ …`.  The counter is one byte, so `N` is at most
+// `HKDF_MAX_BLOCKS` and `L` at most `max_output_len(h)`; past that the
+// answer is `HkdfOutputTooLong` and never a short buffer.
+//
+// `info` IS THE SEPARATION, and it is the argument most worth getting
+// right.  Two derivations from one pseudorandom key are independent
+// exactly to the extent that their `info` strings differ, so a
+// protocol names each key it derives — "handshake key", "application
+// iv", a version, a direction — and gets unrelated bytes for each.  An
+// empty `info` is legal and derives one key per pseudorandom key.
+//
+// CALL THIS DIRECTLY, WITHOUT `extract`, when the input already is a
+// uniformly random key of at least `hash_len(h)` bytes: another HKDF
+// output, or a key drawn straight from a CSPRNG.  RFC 5869 §3.3 says
+// so, and it is why this function is public rather than an internal
+// half of `derive`.
+//
+// ```novo
+// use std.bytes
+// use hkdf
+//
+// fn main() [io]
+//     let prk = bytes.zeros(32)
+//     let info = bytes.from_hex("f0f1f2f3f4f5f6f7f8f9") ?? bytes.zeros(10)
+//     match hkdf.expand(HkdfSha256, prk, info, bytes.zeros(42))
+//         Ok(okm) => println("${bytes.len(okm)}")
+//         Err(_)  => println("refused")
+// ```
+pub fn expand(h: HkdfHash, prk: Bytes, info: Bytes, out: Bytes) -> Result<Bytes, HkdfError> []
+    todo("hkdf-nv.hkdf.expand")
+
+// Extract and then expand in one call: the shape most callers want.
+//
+// Equivalent to `extract` into a scratch pseudorandom key followed by
+// `expand` from it, and it exists because that is what a protocol with
+// one Diffie-Hellman output and one key to derive actually does.  The
+// scratch key is this function's business; `out` is the caller's, and
+// comes back holding `bytes.len(out)` bytes of output keying material.
+//
+// Every refusal `extract` and `expand` can make, this can make, except
+// `HkdfPrkBufferWrong` and `HkdfPrkTooShort` — the pseudorandom key
+// here is one this function produced, so neither is reachable.
+//
+// ```novo
+// use std.bytes
+// use hkdf
+//
+// fn main() [io]
+//     let ikm = bytes.from_hex("0b0b0b0b0b0b0b0b0b0b0b") ?? bytes.zeros(11)
+//     let info = bytes.from_str("app v1")
+//     match hkdf.derive(HkdfSha256, bytes.zeros(0), ikm, info, bytes.zeros(64))
+//         Ok(okm) => println("${bytes.len(okm)}")
+//         Err(_)  => println("refused")
+// ```
+pub fn derive(h: HkdfHash, salt: Bytes, ikm: Bytes, info: Bytes,
+              out: Bytes) -> Result<Bytes, HkdfError> []
+    todo("hkdf-nv.hkdf.derive")
