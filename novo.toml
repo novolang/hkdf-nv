@@ -1,6 +1,6 @@
 [package]
 name        = "hkdf-nv"
-version     = "0.0.1"
+version     = "0.0.2"
 description = "HKDF, the RFC 5869 extract-and-expand key derivation function, over crypto-nv's HMAC.  Extract concentrates the entropy of input keying material into a pseudorandom key, expand stretches that key into as much output keying material as a protocol asks for, and the 255-blocks-of-hash-length ceiling the RFC imposes is a named refusal rather than a silent truncation."
 license     = "Apache-2.0"
 
