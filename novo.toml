@@ -1,15 +1,13 @@
 [package]
 name        = "hkdf-nv"
-version     = "0.0.2"
+version     = "0.1.0"
 description = "HKDF, the RFC 5869 extract-and-expand key derivation function, over crypto-nv's HMAC.  Extract concentrates the entropy of input keying material into a pseudorandom key, expand stretches that key into as much output keying material as a protocol asks for, and the 255-blocks-of-hash-length ceiling the RFC imposes is a named refusal rather than a silent truncation."
 license     = "Apache-2.0"
 
-# An INTERFACE release: every `pub fn` body is a `todo()`, so the
-# signatures and the effect rows are published and nothing is
-# implemented.  `novo pkg publish` recognises the shape and requires
-# both the draft stability and the 0.0.x version; the first
-# implementation is the 0.1.0 published over it.
-stability   = "draft"
+# `experimental` because no program outside this repository has used the
+# package yet; the vectors are RFC 5869 Appendix A and a second
+# implementation of the same RFC.
+stability   = "experimental"
 
 # `core`.  Every function is arithmetic over bytes the caller already
 # holds: no entropy is drawn — HKDF's salt is a public value and its

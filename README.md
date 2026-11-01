@@ -6,11 +6,6 @@ into as many independent keys as a protocol asks for. This package brings it to
 novo-lang, built on the HMAC in
 [crypto-nv](https://novo-lang.org/packages/crypto-nv).
 
-**Status: NOT IMPLEMENTED — interface only.** Every function is declared with
-its full signature, but every body is a `todo()` that panics when called. The
-package is published so its design can be reviewed and depended on before it is
-implemented. Version 0.1.0 will be the first working release.
-
 ## What HKDF is
 
 A protocol arrives at one shared secret and needs several keys out of it. The
@@ -76,9 +71,8 @@ novo pkg build               # type- and effect-check the package
 novo test tests --isolate    # RFC 5869 Appendix A
 ```
 
-Today `novo test` fails on purpose: every test reaches a
-`not implemented: hkdf-nv.hkdf.<fn>` panic. The tests are the specification the
-implementation will have to satisfy.
+The tests are RFC 5869 Appendix A and a second implementation of the same
+RFC.
 
 ## What the package contains
 
@@ -88,7 +82,7 @@ One module.
 | --- | --- |
 | `hkdf` | The whole surface: `extract`, `expand` and `derive`; the hash selector `HkdfHash`; the two length queries `hash_len` and `max_output_len`; the constant `HKDF_MAX_BLOCKS`; and the error type `HkdfError`. |
 
-Every function takes an output buffer from the caller and writes into it, so a
+`extract`, `expand` and `derive` take a `var` output buffer from the caller and write into it, so a
 program that derives a thousand keys needs one buffer rather than a thousand.
 No function reads a clock, draws randomness or performs input or output.
 
@@ -177,8 +171,6 @@ right shape.
   needs is an HMAC over crypto-nv's heap-free compression functions with an HKDF
   over fixed-size byte arrays above it. That is a separate package, not a flag
   on this one.
-- **SHA-512 test vectors from the specification.** RFC 5869 Appendix A publishes
-  none. See "Test vectors".
 
 ## Related packages
 
@@ -206,24 +198,11 @@ output says which one is at fault.
 Case A.7 is the vector with no salt, and it is what pins the answer to the one
 question RFC 5869 leaves to an API: an empty `Bytes` salt is the absent salt.
 
-Appendix A publishes no SHA-512 vectors, so `HkdfSha512` is covered by the shape
-tests only. Cross-checked vectors from a second implementation should be added
-when the bodies land.
+Appendix A publishes no SHA-512 vectors. `tests/hkdf_sha512_tests.nv` carries
+SHA-512 values computed by writing section 2 out directly over Python's `hmac`,
+and the tails of the longest output of SHA-256 and SHA-512, 255 blocks each.
 
 `tests/hkdf_limits_tests.nv` carries the four refusals, one test each.
-
-## Implementation status
-
-| Item | Implemented |
-| --- | --- |
-| `hkdf.HKDF_MAX_BLOCKS` | yes (it is a constant) |
-| `hkdf.HkdfHash`, `hkdf.HkdfError` | declared |
-| `hkdf.hash_len` | no |
-| `hkdf.max_output_len` | no |
-| `hkdf.extract` | no |
-| `hkdf.expand` | no |
-| `hkdf.derive` | no |
-| `hkdf.HkdfError.message` | no |
 
 ## Licence
 

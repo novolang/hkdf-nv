@@ -1,0 +1,100 @@
+// hkdf_sha512_tests.nv — what RFC 5869 does not publish: SHA-512, the
+// longest output of each hash, the one-shot's refusals and the words of
+// each refusal.
+//
+// Every expected value was computed with Python's `hmac` and `hashlib`
+// by writing RFC 5869 section 2 out directly, which makes it an
+// independent implementation rather than a copy of this one.
+
+use std.test
+use std.bytes
+use hkdf
+
+fn hx(s: Str) -> Bytes
+    bytes.from_hex(s) ?? bytes.zeros(0)
+
+// 22 bytes counting down from 22, the salt 00..0c and the RFC's info.
+fn ikm() -> Bytes
+    hx("161514131211100f0e0d0c0b0a090807060504030201")
+
+fn salt() -> Bytes
+    hx("000102030405060708090a0b0c")
+
+fn info() -> Bytes
+    hx("f0f1f2f3f4f5f6f7f8f9")
+
+fn tail16(b: Bytes) -> Str
+    bytes.to_hex(bytes.slice(b, bytes.len(b) - 16, bytes.len(b)))
+
+@test
+fn test_sha512_extract_and_expand() [io]
+    test.case("a SHA-512 pseudorandom key is sixty-four bytes")
+    match hkdf.extract(HkdfSha512, salt(), ikm(), bytes.zeros(64))
+        Err(_)  => test.fail("sixty-four bytes is the SHA-512 key size")
+        Ok(prk) =>
+            test.assert_eq_str(bytes.to_hex(prk),
+                "912df87f509566d5a9951d1eaa041538d80fccc3bb99cbe7cf4a2dc7eefd0f72be8722542b384ea4d5b9a93201b99fad028366685910f88ec3609809fd88eebe")
+
+            test.case("a hundred bytes is two blocks, the second one partial")
+            match hkdf.expand(HkdfSha512, prk, info(), bytes.zeros(100))
+                Err(_)  => test.fail("100 bytes is inside the limit")
+                Ok(okm) =>
+                    test.assert_eq_str(bytes.to_hex(okm),
+                        "f090af7aa772ff810fe4b9efc3afb5543aebee287b30c33bb6cc69d3b61dc9d62b230cf65b92af2cfa506d839228a4b4a724215b5d28017a94595da00bfd08fb23cdfb9c7adcc618df71c7818250f520eb863ddeddb0d21572263767025d572ff0a862a3")
+
+    test.case("no salt and no info gives the all-zero-salt answer")
+    match hkdf.derive(HkdfSha512, bytes.zeros(0), ikm(), bytes.zeros(0), bytes.zeros(64))
+        Err(_)  => test.fail("derive accepts these inputs")
+        Ok(okm) =>
+            test.assert_eq_str(bytes.to_hex(okm),
+                "2c05c1a85853e6898ecb327a769cc3f7c816df153c398195413674bc063db39afd8c3b759ef659bd1803daf9576895b1f5332dbb1017bbb00754f83fc510951c")
+
+@test
+fn test_the_longest_output_of_each_hash() [io]
+    test.case("SHA-256 at 255 blocks ends with the reference tail")
+    match hkdf.derive(HkdfSha256, salt(), ikm(), info(), bytes.zeros(8160))
+        Err(_)  => test.fail("8160 bytes is the SHA-256 limit")
+        Ok(okm) => test.assert_eq_str(tail16(okm), "77f6de55639383e4344575f7d4d99823")
+
+    test.case("SHA-512 at 255 blocks ends with the reference tail")
+    match hkdf.derive(HkdfSha512, salt(), ikm(), info(), bytes.zeros(16320))
+        Err(_)  => test.fail("16320 bytes is the SHA-512 limit")
+        Ok(okm) => test.assert_eq_str(tail16(okm), "c376b6c32dee30bdda038556130d8bcf")
+
+    test.case("the limits are 255 times the hash length")
+    test.assert_eq(hkdf.max_output_len(HkdfSha256), 8160)
+    test.assert_eq(hkdf.max_output_len(HkdfSha512), 16320)
+    test.assert_eq(hkdf.max_output_len(HkdfSha1), 5100)
+    test.assert_eq(hkdf.HKDF_MAX_BLOCKS, 255)
+
+@test
+fn test_derive_passes_the_refusals_of_its_halves() [io]
+    test.case("derive past the ceiling is HkdfOutputTooLong")
+    match hkdf.derive(HkdfSha1, salt(), ikm(), info(), bytes.zeros(5101))
+        Ok(_)  => test.fail("5101 bytes is past the SHA-1 limit")
+        Err(e) =>
+            match e
+                HkdfOutputTooLong(want, most) =>
+                    test.assert_eq(want, 5101)
+                    test.assert_eq(most, 5100)
+                _                             => test.fail("a length problem is HkdfOutputTooLong")
+
+    test.case("derive with nothing to write is HkdfNoOutputWanted")
+    match hkdf.derive(HkdfSha256, salt(), ikm(), info(), bytes.zeros(0))
+        Ok(_)  => test.fail("an empty buffer is refused")
+        Err(e) =>
+            match e
+                HkdfNoOutputWanted => test.assert(true)
+                _                  => test.fail("an empty buffer is HkdfNoOutputWanted")
+
+@test
+fn test_each_refusal_has_words() [io]
+    test.case("every variant names its numbers")
+    test.assert_eq_str(HkdfOutputTooLong(9000, 8160).message(),
+        "hkdf: 9000 bytes of output asked for, at most 8160 can be produced")
+    test.assert_eq_str(HkdfPrkBufferWrong(16, 32).message(),
+        "hkdf: the pseudorandom key buffer is 16 bytes, it must be exactly 32")
+    test.assert_eq_str(HkdfPrkTooShort(8, 32).message(),
+        "hkdf: the pseudorandom key is 8 bytes, it must be at least 32")
+    test.assert_eq_str(HkdfNoOutputWanted.message(),
+        "hkdf: the output buffer is empty, there is nothing to derive")

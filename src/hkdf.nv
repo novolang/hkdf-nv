@@ -1,10 +1,6 @@
 // hkdf.nv — RFC 5869's extract-and-expand key derivation function,
 // and the whole of this package.
 //
-// Every body is a `todo()`.  The signatures and the effect rows are
-// the design and the compiler checks them as claims; see the README
-// for the stamp and for what is deliberately absent.
-//
 // WHAT HKDF IS FOR.  A protocol arrives at one shared secret — a
 // Diffie-Hellman output, a pre-shared key, a password already run
 // through a slow hash — and needs several keys out of it: an
@@ -41,11 +37,8 @@
 // so this package makes no device claim while its dependency's HMAC
 // lives on the host side of crypto-nv's own split.
 
-// `hashing` — crypto-nv's HMAC — is this package's whole dependency and
-// is named in the manifest, but no line here calls it yet: every body
-// is a `todo()`, and an import nothing uses is a warning.  The `use`
-// arrives with the first body.
 use std.bytes
+use hashing
 
 // The most HMAC blocks `expand` can chain, and the reason the output
 // has a ceiling at all.
@@ -152,7 +145,15 @@ pub enum HkdfError
 // returning `Result<_, Str>`.
 impl Error for HkdfError
     fn message(self) -> Str
-        todo("hkdf-nv.hkdf.HkdfError.message")
+        match self
+            HkdfOutputTooLong(want, most) =>
+                "hkdf: ${want} bytes of output asked for, at most ${most} can be produced"
+            HkdfPrkBufferWrong(got, want) =>
+                "hkdf: the pseudorandom key buffer is ${got} bytes, it must be exactly ${want}"
+            HkdfPrkTooShort(got, want)    =>
+                "hkdf: the pseudorandom key is ${got} bytes, it must be at least ${want}"
+            HkdfNoOutputWanted            =>
+                "hkdf: the output buffer is empty, there is nothing to derive"
 
 // The length in bytes of `h`'s digest, which is the length of a
 // pseudorandom key and the size of one expansion block.
@@ -167,7 +168,10 @@ impl Error for HkdfError
 //     println("${hkdf.hash_len(HkdfSha512)}")   // 64
 // ```
 pub fn hash_len(h: HkdfHash) -> Int []
-    todo("hkdf-nv.hkdf.hash_len")
+    match h
+        HkdfSha256 => hashing.SHA256_DIGEST_BYTES
+        HkdfSha512 => hashing.SHA512_DIGEST_BYTES
+        HkdfSha1   => hashing.SHA1_DIGEST_BYTES
 
 // The most output keying material `expand` can produce under `h`:
 // `HKDF_MAX_BLOCKS * hash_len(h)`.
@@ -184,7 +188,7 @@ pub fn hash_len(h: HkdfHash) -> Int []
 //     println("${hkdf.max_output_len(HkdfSha256)}")   // 8160
 // ```
 pub fn max_output_len(h: HkdfHash) -> Int []
-    todo("hkdf-nv.hkdf.max_output_len")
+    HKDF_MAX_BLOCKS * hash_len(h)
 
 // Extract: concentrate the entropy of `ikm` into a pseudorandom key,
 // written into `out` and handed back (RFC 5869 §2.2).
@@ -220,8 +224,14 @@ pub fn max_output_len(h: HkdfHash) -> Int []
 //         Ok(prk) => println("${bytes.len(prk)}")
 //         Err(_)  => println("refused")
 // ```
-pub fn extract(h: HkdfHash, salt: Bytes, ikm: Bytes, out: Bytes) -> Result<Bytes, HkdfError> []
-    todo("hkdf-nv.hkdf.extract")
+pub fn extract(h: HkdfHash, salt: Bytes, ikm: Bytes, var out: Bytes) -> Result<Bytes, HkdfError> []
+    let want = hash_len(h)
+    if bytes.len(out) != want
+        Err(HkdfPrkBufferWrong(bytes.len(out), want))
+    else
+        // An empty salt is the HashLen zero bytes the RFC names: HMAC
+        // zero-pads a short key to a block, so the two are the same key.
+        Ok(mac(h, salt, ikm, var out))
 
 // Expand: stretch `prk` into `bytes.len(out)` bytes of output keying
 // material, written into `out` and handed back (RFC 5869 §2.3).
@@ -256,8 +266,35 @@ pub fn extract(h: HkdfHash, salt: Bytes, ikm: Bytes, out: Bytes) -> Result<Bytes
 //         Ok(okm) => println("${bytes.len(okm)}")
 //         Err(_)  => println("refused")
 // ```
-pub fn expand(h: HkdfHash, prk: Bytes, info: Bytes, out: Bytes) -> Result<Bytes, HkdfError> []
-    todo("hkdf-nv.hkdf.expand")
+pub fn expand(h: HkdfHash, prk: Bytes, info: Bytes, var out: Bytes) -> Result<Bytes, HkdfError> []
+    let hl = hash_len(h)
+    let want = bytes.len(out)
+    if want == 0
+        Err(HkdfNoOutputWanted)
+    else if want > max_output_len(h)
+        Err(HkdfOutputTooLong(want, max_output_len(h)))
+    else if bytes.len(prk) < hl
+        Err(HkdfPrkTooShort(bytes.len(prk), hl))
+    else
+        let rounds = (want + hl - 1) / hl
+        let ilen = bytes.len(info)
+        // T(i-1) ‖ info ‖ i.  T(0) is empty, so the first round's
+        // message starts at the info.
+        var prev = bytes.zeros(0)
+        for i in 1..rounds + 1
+            let plen = bytes.len(prev)
+            var msg = bytes.zeros(plen + ilen + 1)
+            bytes.copy_into(msg, 0, prev, 0, plen)
+            bytes.copy_into(msg, plen, info, 0, ilen)
+            bytes.set_u8(msg, plen + ilen, i)
+            prev = mac(h, prk, msg, bytes.zeros(hl))
+            let at = (i - 1) * hl
+            let take = if want - at < hl
+                want - at
+            else
+                hl
+            bytes.copy_into(out, at, prev, 0, take)
+        Ok(out)
 
 // Extract and then expand in one call: the shape most callers want.
 //
@@ -283,5 +320,17 @@ pub fn expand(h: HkdfHash, prk: Bytes, info: Bytes, out: Bytes) -> Result<Bytes,
 //         Err(_)  => println("refused")
 // ```
 pub fn derive(h: HkdfHash, salt: Bytes, ikm: Bytes, info: Bytes,
-              out: Bytes) -> Result<Bytes, HkdfError> []
-    todo("hkdf-nv.hkdf.derive")
+              var out: Bytes) -> Result<Bytes, HkdfError> []
+    let hl = hash_len(h)
+    var prk = bytes.zeros(hl)
+    match extract(h, salt, ikm, var prk)
+        // cov: skip — the key buffer is exactly one hash length, the only size extract accepts, so extract cannot refuse here
+        Err(e)  => Err(e)
+        Ok(key) => expand(h, key, info, var out)
+
+// HMAC-Hash(key, msg) under `h`, written into `out` and handed back.
+fn mac(h: HkdfHash, key: Bytes, msg: Bytes, var out: Bytes) -> Bytes
+    match h
+        HkdfSha256 => hashing.hmac_sha256(key, msg, var out)
+        HkdfSha512 => hashing.hmac_sha512(key, msg, var out)
+        HkdfSha1   => hashing.hmac_sha1(key, msg, var out)

@@ -5,6 +5,27 @@ All notable changes to hkdf-nv are recorded here. The format is
 package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 with the pre-1.0 rule that a breaking change bumps the MINOR number.
 
+## 0.1.0 — 2026-11-01
+
+HKDF, with a body for every function.
+
+### Changed
+
+- **Breaking.** The `out` parameter of `extract`, `expand` and `derive` is
+  `var out: Bytes`. A `Bytes` is written only through a `var` name, so the
+  buffer a caller hands in could not be filled under the earlier signature.
+  A call that passes a fresh `bytes.zeros(n)` or a `var` buffer is unchanged.
+- `stability` is `experimental`.
+
+### Added
+
+- Bodies for `hash_len`, `max_output_len`, `extract`, `expand`, `derive` and
+  `HkdfError.message`, over crypto-nv's `hmac_sha256`, `hmac_sha512` and
+  `hmac_sha1`.
+- `tests/hkdf_sha512_tests.nv`: SHA-512 values, the longest output of SHA-256
+  and SHA-512, the refusals through `derive`, and the words of each refusal.
+- `tests/coverage.sh`: merged line coverage over `src/`.
+
 ## 0.0.2 — 2026-09-12
 
 ### Changed — The README is rewritten in plain technical-writer prose; no signature changed.
