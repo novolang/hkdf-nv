@@ -101,6 +101,9 @@ pub enum HkdfHash
     // of output.  Faster than SHA-256 on a 64-bit host, and the
     // natural choice when the secret being extracted is itself long.
     HkdfSha512
+    // HMAC-SHA-384: a 48-byte pseudorandom key, and up to 12240 bytes
+    // of output.  The hash of TLS 1.3's TLS_AES_256_GCM_SHA384 suite.
+    HkdfSha384
     // HMAC-SHA-1: a 20-byte pseudorandom key, and up to 5100 bytes of
     // output.  Here because RFC 5869's own test vectors use it and
     // because deployed protocols — IKEv2, some EAP methods — specify
@@ -158,7 +161,7 @@ impl Error for HkdfError
 // The length in bytes of `h`'s digest, which is the length of a
 // pseudorandom key and the size of one expansion block.
 //
-// 32 for SHA-256, 64 for SHA-512, 20 for SHA-1.  A caller sizes the
+// 32 for SHA-256, 48 for SHA-384, 64 for SHA-512, 20 for SHA-1.  A caller sizes the
 // buffer it hands `extract` with this.
 //
 // ```novo
@@ -171,12 +174,13 @@ pub fn hash_len(h: HkdfHash) -> Int []
     match h
         HkdfSha256 => hashing.SHA256_DIGEST_BYTES
         HkdfSha512 => hashing.SHA512_DIGEST_BYTES
+        HkdfSha384 => hashing.SHA384_DIGEST_BYTES
         HkdfSha1   => hashing.SHA1_DIGEST_BYTES
 
 // The most output keying material `expand` can produce under `h`:
 // `HKDF_MAX_BLOCKS * hash_len(h)`.
 //
-// 8160 bytes for SHA-256, 16320 for SHA-512, 5100 for SHA-1.  A caller
+// 8160 bytes for SHA-256, 12240 for SHA-384, 16320 for SHA-512, 5100 for SHA-1.  A caller
 // that derives a length from a protocol field checks it against this
 // before allocating; one that does not is refused with
 // `HkdfOutputTooLong` and told both numbers.
@@ -333,4 +337,5 @@ fn mac(h: HkdfHash, key: Bytes, msg: Bytes, var out: Bytes) -> Bytes
     match h
         HkdfSha256 => hashing.hmac_sha256(key, msg, var out)
         HkdfSha512 => hashing.hmac_sha512(key, msg, var out)
+        HkdfSha384 => hashing.hmac_sha384(key, msg, var out)
         HkdfSha1   => hashing.hmac_sha1(key, msg, var out)

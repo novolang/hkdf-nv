@@ -1,6 +1,6 @@
 [package]
 name        = "hkdf-nv"
-version     = "0.1.0"
+version     = "0.1.1"
 description = "HKDF, the RFC 5869 extract-and-expand key derivation function, over crypto-nv's HMAC.  Extract concentrates the entropy of input keying material into a pseudorandom key, expand stretches that key into as much output keying material as a protocol asks for, and the 255-blocks-of-hash-length ceiling the RFC imposes is a named refusal rather than a silent truncation."
 license     = "Apache-2.0"
 
@@ -35,4 +35,5 @@ novo        = ">= 0.8.9"
 # and there is nothing else HKDF needs — RFC 5869 §2 defines the whole
 # construction in terms of HMAC-Hash and nothing besides.  `core`, so
 # the layer rule holds.
-crypto-nv = "^0.1"
+# TEMP path: flip to ^0.1.8 when crypto-nv 0.1.8 is published
+crypto-nv = { path = "../../novo/orbit/crypto-nv" }

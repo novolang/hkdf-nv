@@ -5,6 +5,13 @@ All notable changes to hkdf-nv are recorded here. The format is
 package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 with the pre-1.0 rule that a breaking change bumps the MINOR number.
 
+## 0.1.1 — 2026-11-01
+
+### Added
+
+- `HkdfSha384`: HMAC-SHA-384, a 48-byte pseudorandom key, up to 12240 bytes of
+  output. Needs crypto-nv 0.1.8 (`# TEMP path` in the manifest until it is published).
+
 ## 0.1.0 — 2026-11-01
 
 HKDF, with a body for every function.

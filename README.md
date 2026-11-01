@@ -112,6 +112,7 @@ branching.
 pub enum HkdfHash
     HkdfSha256
     HkdfSha512
+    HkdfSha384
     HkdfSha1
 ```
 
@@ -119,11 +120,12 @@ pub enum HkdfHash
 | --- | --- | --- |
 | `HkdfSha256` | 32 bytes | 8160 bytes |
 | `HkdfSha512` | 64 bytes | 16320 bytes |
+| `HkdfSha384` | 48 bytes | 12240 bytes |
 | `HkdfSha1` | 20 bytes | 5100 bytes |
 
 `HkdfSha256` is the one to pick when nothing else decides. `HkdfSha512` is
 faster than SHA-256 on a 64-bit host and is the natural choice when the secret
-being extracted is itself long. `HkdfSha1` is here because RFC 5869's own test
+being extracted is itself long. `HkdfSha384` is the hash of TLS 1.3's TLS_AES_256_GCM_SHA384 suite. `HkdfSha1` is here because RFC 5869's own test
 vectors use it and because deployed protocols specify it, among them IKEv2 and
 some EAP methods. SHA-1's collision breaks do not carry over to HMAC, but
 nothing new should choose it.
@@ -201,6 +203,7 @@ question RFC 5869 leaves to an API: an empty `Bytes` salt is the absent salt.
 Appendix A publishes no SHA-512 vectors. `tests/hkdf_sha512_tests.nv` carries
 SHA-512 values computed by writing section 2 out directly over Python's `hmac`,
 and the tails of the longest output of SHA-256 and SHA-512, 255 blocks each.
+`tests/hkdf_sha384_tests.nv` does the same for SHA-384.
 
 `tests/hkdf_limits_tests.nv` carries the four refusals, one test each.
 

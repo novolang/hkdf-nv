@@ -1,0 +1,56 @@
+// hkdf_sha384_tests.nv — HKDF over HMAC-SHA-384, the hash of TLS 1.3's
+// TLS_AES_256_GCM_SHA384 suite.
+//
+// RFC 5869 publishes no SHA-384 vectors.  Every expected value was
+// computed with Python's `hmac` and `hashlib` by writing RFC 5869
+// section 2 out directly, an implementation independent of this one.
+
+use std.test
+use std.bytes
+use hkdf
+
+fn hx(s: Str) -> Bytes
+    bytes.from_hex(s) ?? bytes.zeros(0)
+
+fn ikm() -> Bytes
+    hx("161514131211100f0e0d0c0b0a090807060504030201")
+
+fn salt() -> Bytes
+    hx("000102030405060708090a0b0c")
+
+fn info() -> Bytes
+    hx("f0f1f2f3f4f5f6f7f8f9")
+
+@test
+fn test_sha384_extract_and_expand() [io]
+    test.case("a SHA-384 pseudorandom key is forty-eight bytes")
+    test.assert_eq_str("${hkdf.hash_len(HkdfSha384)}", "48")
+    test.assert_eq_str("${hkdf.max_output_len(HkdfSha384)}", "12240")
+    match hkdf.extract(HkdfSha384, salt(), ikm(), bytes.zeros(48))
+        Err(_)  => test.fail("forty-eight bytes is the SHA-384 key size")
+        Ok(prk) =>
+            test.assert_eq_str(bytes.to_hex(prk),
+                "8b2ae0e18a7730dd9091b8a132d55ee679fe4a3f2a3844928e4bfdf61e8400a98c1536d69abc56cfd23654f754330d37")
+            test.case("a hundred bytes is three blocks, the last one partial")
+            match hkdf.expand(HkdfSha384, prk, info(), bytes.zeros(100))
+                Err(_)  => test.fail("100 bytes is inside the limit")
+                Ok(okm) =>
+                    test.assert_eq_str(bytes.to_hex(okm),
+                        "bb3eb1b8a1b6e2519714f89c8092bb1e2b5126a072aa60e229fe180fa229df7d49ef593b5da520fdddc49dc783c2de76dd8333039c9240b2b07cf039778020f0c39d4c3f30115438b8214e32e3a0afbd193068ff3c838e4a199d518f9672901b2addbb26")
+
+    test.case("no salt and no info")
+    match hkdf.derive(HkdfSha384, bytes.zeros(0), ikm(), bytes.zeros(0), bytes.zeros(48))
+        Err(_)  => test.fail("derive accepts these inputs")
+        Ok(okm) =>
+            test.assert_eq_str(bytes.to_hex(okm),
+                "e5acf794d14c1d768492203edceb4fc79dd1a907e7e65c81ae7a7e6759dcb3488ca60a5b0127bd21e98d6b6ad2ac15ed")
+
+    test.case("the longest output ends with the reference tail")
+    match hkdf.derive(HkdfSha384, salt(), ikm(), info(), bytes.zeros(12240))
+        Err(_)  => test.fail("12240 bytes is the SHA-384 limit")
+        Ok(okm) => test.assert_eq_str(bytes.to_hex(bytes.slice(okm, 12224, 12240)), "635b7e341e30857758faf19373045788")
+
+    test.case("one byte past the ceiling is refused")
+    match hkdf.derive(HkdfSha384, salt(), ikm(), info(), bytes.zeros(12241))
+        Err(e) => test.assert_eq_str(e.message(), "hkdf: 12241 bytes of output asked for, at most 12240 can be produced")
+        Ok(_)  => test.fail("12241 bytes is past the limit")
