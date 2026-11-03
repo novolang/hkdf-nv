@@ -12,6 +12,8 @@ with the pre-1.0 rule that a breaking change bumps the MINOR number.
 - `HkdfSha384`: HMAC-SHA-384, a 48-byte pseudorandom key, up to 12240 bytes of
   output. Needs crypto-nv 0.1.8 (`# TEMP path` in the manifest until it is published).
 
+This release requires novo 0.23.0 or later.
+
 ## 0.1.0 — 2026-11-01
 
 HKDF, with a body for every function.

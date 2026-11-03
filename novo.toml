@@ -20,7 +20,7 @@ category    = "crypto"
 tags        = ["hkdf", "rfc-5869", "kdf", "key-derivation", "hmac", "extract", "expand", "sha256", "sha512"]
 repository  = "https://github.com/novolang/hkdf-nv"
 maintainers = ["novo-lang"]
-novo        = ">= 0.8.9"
+novo        = ">= 0.23.0"
 
 # A library: no `main`, so `novo pkg build` type- and effect-checks
 # every module under `src/` and writes no binary.
@@ -35,5 +35,4 @@ novo        = ">= 0.8.9"
 # and there is nothing else HKDF needs — RFC 5869 §2 defines the whole
 # construction in terms of HMAC-Hash and nothing besides.  `core`, so
 # the layer rule holds.
-# TEMP path: flip to ^0.1.8 when crypto-nv 0.1.8 is published
-crypto-nv = { path = "../../novo/orbit/crypto-nv" }
+crypto-nv = "^0.1.8"
